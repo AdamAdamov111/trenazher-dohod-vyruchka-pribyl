@@ -261,6 +261,10 @@ body {
   margin-top: 22px;
 }
 
+.options--stack {
+  grid-template-columns: 1fr;
+}
+
 .option {
   display: flex;
   align-items: center;
