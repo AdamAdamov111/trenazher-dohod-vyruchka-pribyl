@@ -73,7 +73,8 @@
       .replace(/(\d) (?=\d{3}(?!\d))/g, '$1 ')
       .replace(/(\d) (₽|млн|млрд|тысяч)/g, '$1 $2')
       .replace(/(млн|млрд) (₽|рублей)/g, '$1 $2')
-      .replace(/(^|[\s(«])([А-Яа-яЁё]{1,2}) (?=\S)/g, '$1$2 ')
+      .replace(/(^|[\s(«])(в|во|к|ко|с|со|о|об|у|и|а|но|на|по|за|из|от|до|не|ни|её|их|В|К|С|О|У|И|А|На|По|За|Из|От|До|Не) (?=\S)/g, '$1$2 ')
+      .replace(/ (же|бы|ли)(?=[\s,.:;!?»]|$)/g, ' $1')
       .replace(/ —/g, ' —');
   }
 
@@ -83,13 +84,33 @@
     '<svg class="mark-cross" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>' +
     '</span>';
 
+  // Иллюстрации к ситуациям: кофейня, магазин, человек, газета, государство, пекарня.
+  var ICONS = [
+    '<path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5V9z"/><path d="M16 10.5h1.5a2.25 2.25 0 0 1 0 4.5H16"/><path d="M8.5 3v3M12.5 3v3"/>',
+    '<path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V7a3 3 0 0 1 6 0v1"/>',
+    '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.9 3.1-6.5 7-6.5s7 2.6 7 6.5"/>',
+    '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9.5h8M8 13h8M8 16h5"/>',
+    '<path d="M3 10l9-5.5 9 5.5"/><path d="M5.5 10v8M9.8 10v8M14.2 10v8M18.5 10v8"/><path d="M3 19h18"/>',
+    '<path d="M5 11a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4c0 1-.6 1.8-1.5 2.2V18a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-4.8C5.6 12.8 5 12 5 11z"/><path d="M10 10.5v2M14 10.5v2"/>'
+  ];
+
+  function icon(index) {
+    return (
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+      ICONS[index] +
+      '</svg>'
+    );
+  }
+
   var quiz = document.getElementById('quiz');
-  var progressBar = document.getElementById('progress-bar');
+  var stepsNav = document.getElementById('steps');
+  var steps = [];
 
   // Состояние текущей попытки: индекс выбранного варианта или null.
   var answers = new Array(TOTAL).fill(null);
   var cards = [];
   var resultCard = null;
+  var finaleNode = null;
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -102,7 +123,13 @@
     var card = el('article', 'card');
     card.id = 'question-' + (index + 1);
 
+    var head = el('div', 'card__head');
     var number = el('p', 'card__number', 'Вопрос ' + (index + 1) + ' из ' + TOTAL);
+    var picture = el('span', 'card__icon');
+    picture.setAttribute('aria-hidden', 'true');
+    picture.innerHTML = icon(index);
+    head.appendChild(number);
+    head.appendChild(picture);
     var question = el('h2', 'card__question', typo(data.question));
     question.id = 'question-title-' + (index + 1);
 
@@ -133,7 +160,7 @@
     inner.appendChild(content);
     feedback.appendChild(inner);
 
-    card.appendChild(number);
+    card.appendChild(head);
     card.appendChild(question);
     card.appendChild(options);
     card.appendChild(feedback);
@@ -180,9 +207,99 @@
     }, 0);
   }
 
+  // Точки вверху страницы: показывают, на какие вопросы уже дан ответ и верно ли.
   function updateProgress() {
-    var done = answers.filter(function (a) { return a !== null; }).length;
-    progressBar.style.transform = 'scaleX(' + done / TOTAL + ')';
+    steps.forEach(function (step, i) {
+      var answer = answers[i];
+      step.classList.toggle('is-correct', answer !== null && answer === QUESTIONS[i].correct);
+      step.classList.toggle('is-wrong', answer !== null && answer !== QUESTIONS[i].correct);
+      var state = answer === null ? 'нет ответа' : answer === QUESTIONS[i].correct ? 'верно' : 'неверно';
+      step.setAttribute('aria-label', 'Вопрос ' + (i + 1) + ': ' + state);
+    });
+  }
+
+  function updateCurrentStep() {
+    var middle = window.innerHeight / 2;
+    var current = 0;
+    var best = Infinity;
+    cards.forEach(function (card, i) {
+      var rect = card.root.getBoundingClientRect();
+      var distance = Math.abs((rect.top + rect.bottom) / 2 - middle);
+      if (distance < best) {
+        best = distance;
+        current = i;
+      }
+    });
+    steps.forEach(function (step, i) {
+      step.classList.toggle('is-current', i === current);
+    });
+  }
+
+  function money(thousands) {
+    return (thousands * 1000).toLocaleString('ru-RU').replace(/\s/g, '\u00a0') + '\u00a0₽';
+  }
+
+  // Мини-калькулятор: показывает, как при той же выручке меняется прибыль.
+  function buildLab() {
+    var MAX = 2000;
+    var lab = el('section', 'lab reveal reveal--late');
+    lab.innerHTML =
+      '<h2 class="lab__title">Попробуйте сами</h2>' +
+      '<p class="lab__lead">Двигайте ползунки и\u00a0следите, как при одной и\u00a0той\u00a0же выручке меняется прибыль.</p>' +
+      '<div class="lab__controls">' +
+      '<div class="lab__control"><label for="lab-revenue">Выручка <output id="lab-revenue-out"></output></label>' +
+      '<input type="range" id="lab-revenue" min="100" max="' + MAX + '" step="50" value="1200"></div>' +
+      '<div class="lab__control"><label for="lab-costs">Расходы <output id="lab-costs-out"></output></label>' +
+      '<input type="range" id="lab-costs" min="0" max="' + MAX + '" step="50" value="950"></div>' +
+      '</div>' +
+      '<div class="lab__bars" aria-hidden="true">' +
+      '<div class="bar"><span>Выручка</span><div class="bar__track"><div class="bar__fill" data-bar="revenue"></div></div></div>' +
+      '<div class="bar"><span>Расходы</span><div class="bar__track"><div class="bar__fill bar__fill--costs" data-bar="costs"></div></div></div>' +
+      '<div class="bar"><span data-bar-label>Прибыль</span><div class="bar__track"><div class="bar__fill bar__fill--profit" data-bar="result"></div></div></div>' +
+      '</div>' +
+      '<p class="lab__summary" aria-live="polite"></p>' +
+      '<p class="lab__note">А\u00a0доход шире выручки: к\u00a0деньгам от\u00a0продаж в\u00a0нём добавляются проценты по\u00a0вкладам, арендная плата и\u00a0другие поступления.</p>';
+
+    var revenue = lab.querySelector('#lab-revenue');
+    var costs = lab.querySelector('#lab-costs');
+    var revenueOut = lab.querySelector('#lab-revenue-out');
+    var costsOut = lab.querySelector('#lab-costs-out');
+    var revenueBar = lab.querySelector('[data-bar="revenue"]');
+    var costsBar = lab.querySelector('[data-bar="costs"]');
+    var resultBar = lab.querySelector('[data-bar="result"]');
+    var resultLabel = lab.querySelector('[data-bar-label]');
+    var summary = lab.querySelector('.lab__summary');
+
+    function render() {
+      var r = Number(revenue.value);
+      var c = Number(costs.value);
+      var diff = r - c;
+      var loss = diff < 0;
+
+      revenueOut.textContent = money(r);
+      costsOut.textContent = money(c);
+      revenueBar.style.width = (r / MAX) * 100 + '%';
+      costsBar.style.width = (c / MAX) * 100 + '%';
+      resultBar.style.width = (Math.abs(diff) / MAX) * 100 + '%';
+      resultBar.classList.toggle('bar__fill--loss', loss);
+      resultBar.classList.toggle('bar__fill--profit', !loss);
+      resultLabel.textContent = loss ? 'Убыток' : 'Прибыль';
+
+      var tail;
+      if (diff === 0) {
+        tail = '<strong>прибыли нет</strong>: всё заработанное ушло на\u00a0расходы.';
+      } else if (loss) {
+        tail = '<strong class="is-loss">убыток ' + money(-diff) + '</strong>. Продажи есть, а\u00a0прибыли нет.';
+      } else {
+        tail = '<strong class="is-profit">прибыль ' + money(diff) + '</strong>.';
+      }
+      summary.innerHTML = 'Выручка ' + money(r) + ' минус расходы ' + money(c) + '\u00a0— это ' + tail;
+    }
+
+    revenue.addEventListener('input', render);
+    costs.addEventListener('input', render);
+    render();
+    return lab;
   }
 
   function resultNote(score) {
@@ -196,9 +313,21 @@
     if (resultCard) return;
     var score = countCorrect();
 
-    resultCard = el('section', 'result');
+    var CIRCLE = 2 * Math.PI * 42;
+    var finale = el('div', 'finale');
+    resultCard = el('section', 'result reveal');
     resultCard.id = 'result';
     resultCard.setAttribute('aria-live', 'polite');
+
+    var ring = el('div', 'ring');
+    ring.setAttribute('aria-hidden', 'true');
+    ring.innerHTML =
+      '<svg viewBox="0 0 96 96" fill="none" stroke-width="6">' +
+      '<circle class="ring__track" cx="48" cy="48" r="42"/>' +
+      '<circle class="ring__value" cx="48" cy="48" r="42" stroke-linecap="round" stroke-dasharray="' + CIRCLE + '" stroke-dashoffset="' + CIRCLE + '"/>' +
+      '</svg><span class="ring__text">' + score + '/' + TOTAL + '</span>';
+    var ringValue = ring.querySelector('.ring__value');
+    resultCard.appendChild(ring);
 
     var label = el('h2', 'result__label', 'Результат теста');
     var scoreLine = el(
@@ -215,14 +344,20 @@
     resultCard.appendChild(scoreLine);
     resultCard.appendChild(note);
     resultCard.appendChild(button);
-    quiz.appendChild(resultCard);
+    var lab = buildLab();
+    finale.appendChild(resultCard);
+    finale.appendChild(lab);
+    quiz.appendChild(finale);
+    finaleNode = finale;
 
     // Даём браузеру отрисовать исходное состояние, затем запускаем появление.
     var node = resultCard;
     requestAnimationFrame(function () {
       requestAnimationFrame(function () {
         node.classList.add('is-visible');
-        node.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
+        lab.classList.add('is-visible');
+        ringValue.style.strokeDashoffset = String(CIRCLE * (1 - score / TOTAL));
+        node.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
       });
     });
   }
@@ -244,8 +379,9 @@
       });
     });
 
-    if (resultCard) {
-      resultCard.remove();
+    if (finaleNode) {
+      finaleNode.remove();
+      finaleNode = null;
       resultCard = null;
     }
 
@@ -260,5 +396,31 @@
     quiz.appendChild(card.root);
   });
 
+  QUESTIONS.forEach(function (data, index) {
+    var step = el('button', 'step');
+    step.type = 'button';
+    step.addEventListener('click', function () {
+      cards[index].root.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+    });
+    stepsNav.appendChild(step);
+    steps.push(step);
+  });
+
+  var ticking = false;
+  window.addEventListener(
+    'scroll',
+    function () {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(function () {
+        ticking = false;
+        updateCurrentStep();
+      });
+    },
+    { passive: true }
+  );
+  window.addEventListener('resize', updateCurrentStep);
+
   updateProgress();
+  updateCurrentStep();
 })();
