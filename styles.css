@@ -424,12 +424,8 @@ body {
   font-weight: 600;
 }
 
-.card.is-correct .feedback__verdict {
-  color: var(--green);
-}
-
-.card.is-wrong .feedback__verdict {
-  color: var(--red);
+.feedback__verdict:empty {
+  display: none;
 }
 
 .feedback__text {
